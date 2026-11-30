@@ -3,6 +3,15 @@
 {% block content %}
     <div class="row">
     <div class="col">
+        <div>
+  <label for="startDate">Start Date:</label>
+  <input type="date" id="startDate" />
+
+  <label for="endDate">End Date:</label>
+  <input type="date" id="endDate" />
+</div>
+
+<canvas id="bpchart"></canvas>
         <canvas id="bpchart">
         </canvas>
     </div>
@@ -19,98 +28,151 @@
     <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation"></script>
 <script>
   document.addEventListener('DOMContentLoaded', () => {
-    fetch('/json/')
-      .then(response => {
-        if (!response.ok) throw new Error('Network response was not ok');
-        return response.json();
-      })
-      .then(rawData => {
-        // 1. Sort chronologically (replace space with 'T' for cross-browser ISO date parsing)
-        const data = [...rawData].sort(
-          (a, b) => new Date(a.timestamp.replace(' ', 'T')) - new Date(b.timestamp.replace(' ', 'T'))
-        );
+  const startInput = document.getElementById('startDate');
+  const endInput = document.getElementById('endDate');
+  const ctx = document.getElementById('bpchart').getContext('2d');
 
-        // 2. Extract unique YYYY-MM-DD dates for the x-axis
-        const getDate = (ts) => ts.split(' ')[0];
-        const labels = [...new Set(data.map(item => getDate(item.timestamp)))];
+  let bpChart = null;
+  let allData = [];
 
-        // 3. Map filtered readings into {x, y} coordinates so missing AM/PM entries stay aligned
-        const buildSeries = (period, metric) =>
-          data
-            .filter(item => item.AMPM === period)
-            .map(item => ({
-              x: getDate(item.timestamp),
-              y: item[metric]
-            }));
+  const getDate = (ts) => ts.split(' ')[0];
 
-        const ctx = document.getElementById('bpchart').getContext('2d');
-        new Chart(ctx, {
-          type: 'line',
-          data: {
-            labels: labels,
-            datasets: [
-              {
-                label: 'AM Systolic',
-                data: buildSeries('AM', 'systolic'),
-                borderColor: '#2563eb',      // Blue
-                backgroundColor: '#2563eb',
-                borderDash: [5, 5],
-                tension: 0.2,
-                spanGaps: true
-              },
-              {
-                label: 'PM Systolic',
-                data: buildSeries('PM', 'systolic'),
-                borderColor: '#2563eb',      // Red
-                backgroundColor: '#2563eb',
-                tension: 0.2,
-                spanGaps: true
-              },
-              {
-                label: 'AM Diastolic',
-                data: buildSeries('AM', 'diastolic'),
-                borderColor: '#940d0d',      // Teal
-                backgroundColor: '#940d0d',
-                borderDash: [5, 5],
-                tension: 0.2,
-                spanGaps: true
-              },
-              {
-                label: 'PM Diastolic',
-                data: buildSeries('PM', 'diastolic'),
-                borderColor: '#940d0d',      // Amber
-                backgroundColor: '#940d0d',
-                tension: 0.2,
-                spanGaps: true
-              }
-            ]
+  // Generates every YYYY-MM-DD string from startStr to endStr inclusive
+  const generateDateRange = (startStr, endStr) => {
+    const dates = [];
+    // Parse as UTC midnight to prevent Daylight Saving Time shifts
+    const current = new Date(`${startStr}T00:00:00Z`);
+    const end = new Date(`${endStr}T00:00:00Z`);
+
+    while (current <= end) {
+      dates.push(current.toISOString().split('T')[0]);
+      current.setUTCDate(current.getUTCDate() + 1);
+    }
+    return dates;
+  };
+
+  // Filters data and updates (or initializes) the chart
+  const updateChart = () => {
+    const startStr = startInput.value;
+    const endStr = endInput.value;
+
+    if (!startStr || !endStr || startStr > endStr) return;
+
+    // 1. Build continuous x-axis labels including days with no readings
+    const labels = generateDateRange(startStr, endStr);
+
+    // 2. Filter readings to the selected date range
+    const filteredData = allData.filter(item => {
+      const d = getDate(item.timestamp);
+      return d >= startStr && d <= endStr;
+    });
+
+    const buildSeries = (period, metric) =>
+      filteredData
+        .filter(item => item.AMPM === period)
+        .map(item => ({
+          x: getDate(item.timestamp),
+          y: item[metric]
+        }));
+
+    const datasets = [
+      {
+        label: 'AM Systolic',
+        data: buildSeries('AM', 'systolic'),
+        borderColor: '#2563eb',
+        backgroundColor: '#2563eb',
+        borderDash: [5, 5],
+        tension: 0.2,
+        spanGaps: true
+      },
+      {
+        label: 'PM Systolic',
+        data: buildSeries('PM', 'systolic'),
+        borderColor: '#2563eb',
+        backgroundColor: '#2563eb',
+        tension: 0.2,
+        spanGaps: true
+      },
+      {
+        label: 'AM Diastolic',
+        data: buildSeries('AM', 'diastolic'),
+        borderColor: '#940d0d',
+        backgroundColor: '#940d0d',
+        borderDash: [5, 5],
+        tension: 0.2,
+        spanGaps: true
+      },
+      {
+        label: 'PM Diastolic',
+        data: buildSeries('PM', 'diastolic'),
+        borderColor: '#940d0d',
+        backgroundColor: '#940d0d',
+        tension: 0.2,
+        spanGaps: true
+      }
+    ];
+
+    if (bpChart) {
+      bpChart.data.labels = labels;
+      bpChart.data.datasets = datasets;
+      bpChart.update();
+    } else {
+      bpChart = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+          responsive: true,
+          interaction: {
+            mode: 'index',
+            intersect: false
           },
-          options: {
-            responsive: true,
-            interaction: {
-              mode: 'index',
-              intersect: false
+          scales: {
+            x: {
+              title: {
+                display: true,
+                text: 'Date'
+              }
             },
-            scales: {
-              x: {
-                title: {
-                  display: true,
-                  text: 'Date'
-                }
+            y: {
+              title: {
+                display: true,
+                text: 'Blood Pressure (mmHg)'
               },
-              y: {
-                title: {
-                  display: true,
-                  text: 'Blood Pressure (mmHg)'
-                },
-                beginAtZero: false
-              }
+              beginAtZero: false
             }
-          },
+          }
+        }
+      });
+    }
+  };
 
-        });
-      })
-      .catch(error => console.error('Error fetching chart JSON:', error));
-  });
+  fetch('/json/')
+    .then(response => {
+      if (!response.ok) throw new Error('Network response was not ok');
+      return response.json();
+    })
+    .then(rawData => {
+      // Sort chronologically
+      allData = [...rawData].sort(
+        (a, b) => new Date(a.timestamp.replace(' ', 'T')) - new Date(b.timestamp.replace(' ', 'T'))
+      );
+
+      if (allData.length > 0) {
+        // Default date pickers to the earliest and latest dates in the dataset
+        const minDate = getDate(allData[0].timestamp);
+        const maxDate = getDate(allData[allData.length - 1].timestamp);
+
+        startInput.value = minDate;
+        endInput.value = maxDate;
+      }
+
+      updateChart();
+
+      // Re-render whenever either date input changes
+      startInput.addEventListener('change', updateChart);
+      endInput.addEventListener('change', updateChart);
+    })
+    .catch(error => console.error('Error fetching chart JSON:', error));
+});
 </script>
 {% endblock %}
